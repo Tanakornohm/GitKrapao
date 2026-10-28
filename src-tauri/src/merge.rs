@@ -125,10 +125,13 @@ fn has_changes(repo: &Path, env: &[(&str, &str)]) -> Result<bool, String> {
     Ok(out.stdout.split(|&b| b == 0).any(|r| matches!(r.first(), Some(b'1' | b'2' | b'u'))))
 }
 
-/// Conflicted paths (`ls-files -u`), each with the blob of stage 1 (base),
-/// 2 (ours) and 3 (theirs) when that stage exists. `file` limits it to one
-/// path, matched literally.
-pub(crate) fn unmerged(repo: &Path, file: Option<&str>, env: &[(&str, &str)]) -> Result<Vec<(String, [Option<String>; 3])>, String> {
+/// The blob of stage 1 (base), 2 (ours) and 3 (theirs) of a conflicted
+/// path, when that stage exists.
+pub(crate) type Stages = [Option<String>; 3];
+
+/// Conflicted paths (`ls-files -u`) with their stages. `file` limits it to
+/// one path, matched literally.
+pub(crate) fn unmerged(repo: &Path, file: Option<&str>, env: &[(&str, &str)]) -> Result<Vec<(String, Stages)>, String> {
     let mut args = vec!["--literal-pathspecs", "ls-files", "-u", "-z"];
     if let Some(f) = file {
         args.extend(["--", f]);
@@ -137,7 +140,7 @@ pub(crate) fn unmerged(repo: &Path, file: Option<&str>, env: &[(&str, &str)]) ->
     if !out.status.success() {
         return Err(git_error(&String::from_utf8_lossy(&out.stderr), out.status.code(), "git ls-files"));
     }
-    let mut list: Vec<(String, [Option<String>; 3])> = Vec::new();
+    let mut list: Vec<(String, Stages)> = Vec::new();
     // "mode sha stage\tpath"
     for rec in out.stdout.split(|&b| b == 0).filter(|r| !r.is_empty()) {
         let rec = String::from_utf8_lossy(rec);
@@ -513,7 +516,7 @@ pub(crate) async fn commit_merge(app: tauri::AppHandle, path: String, message: S
 /// Errors as for merge_branch.
 #[tauri::command]
 pub(crate) async fn abort_merge(app: tauri::AppHandle, path: String, state: State<'_, AppState>) -> Result<GitResult, String> {
-    run_op(app, state, "Abort merge", path, move |top, o| abort_merge_in(top, o)).await
+    run_op(app, state, "Abort merge", path, abort_merge_in).await
 }
 
 #[cfg(test)]

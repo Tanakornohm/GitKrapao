@@ -96,6 +96,7 @@ run(async () => {
   ctx(leaf('refs/heads/feat')); await wait(30);
   ok(items()[1].disabled && items()[1].textContent.includes('Finish the merge in progress first'), 'no second merge meanwhile', items()[1].textContent);
   esc(); await wait(20);
+  ok($('#pullBtn').getAttribute('aria-disabled') === 'true' && $('#pullBtn').title === 'Finish the merge in progress first', 'no pull meanwhile', $('#pullBtn').title);
 
   // 4: the conflict diff: the base against the side that kept the file, and a note.
   rows()[1].querySelector('.fp').click(); await wait(200);

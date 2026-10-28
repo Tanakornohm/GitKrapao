@@ -1668,6 +1668,7 @@ function applyWip(path: string, r: WorkStatus){
   const changed = r.total === 1 ? '1 file changed, not committed' : r.total.toLocaleString('en') + ' files changed, not committed';
   wipRow.title = st && st.kind === 'merge' ? `Merging ${st.theirs || 'a commit'} into ${headBranch() || 'HEAD'}; ${changed}` : changed;
   placeRows();
+  updatePullBtn();   // off while a merge (or rebase…) is in progress
   if (detailFor && detailFor.card === 'wip') {
     if (wipOn()) { wipCard(); if (diffOpen() && dfList[dfAt]?.kind === 'wip') { syncDiffList(); diffNav(); refreshWipDiff(); } }
     else { const h = wipHead(); select(h >= 0 ? h : 0); }   // everything was committed or reverted
@@ -2945,9 +2946,9 @@ function runFetch(){
    so; until it answers the backend decides. Button and Ctrl/⌘ Shift L. */
 const headBranch = () => S.refs && S.refs.headRef ? S.refs.headRef.replace(/^refs\/heads\//, '') : '';
 function pullOff(){
-  const op = current ? ops.get(current.lockKey) : undefined, name = headBranch();
+  const op = current ? ops.get(current.lockKey) : undefined, name = headBranch(), st = wipState();
   return op ? OP_BUSY[op.kind] : !current ? NO_REPO : capOff()
-    || (!name ? 'No branch checked out' : !S.refs?.headSha ? `${name} has no commits yet`
+    || (!name ? 'No branch checked out' : st ? `Finish the ${st.kind} in progress first` : !S.refs?.headSha ? `${name} has no commits yet`
     : S.track && !S.track.has(name) ? `${name} has no upstream branch` : '');
 }
 function updatePullBtn(){
