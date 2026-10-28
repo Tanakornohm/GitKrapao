@@ -136,7 +136,7 @@ pub(crate) fn pull_in(top: &str, common_dir: &Path, cx: &SwitchCtx) -> GitResult
         (0, _) => {}
         (a, b) => {
             return after(fetched, stopped(format!(
-                "Cannot fast-forward {name}: it has {} that {from} does not have, and {from} has {} that {name} does not. {name} was left as it is; merge or rebase them in a terminal.",
+                "Cannot fast-forward {name}: it has {} that {from} does not have, and {from} has {} that {name} does not. {name} was left as it is. To combine them, right-click {from} and merge it into {name}, or rebase in a terminal.",
                 plural(a), plural(b)
             )))
         }
@@ -258,7 +258,7 @@ mod tests {
         let r = f.pull();
         assert!(!r.ok && !r.cancelled && r.exit_code.is_none(), "{}", r.summary);
         assert!(r.summary.starts_with("Cannot fast-forward main: it has 1 commit that origin/main does not have, and origin/main has 1 commit"), "{}", r.summary);
-        assert!(r.summary.contains("merge or rebase"), "{}", r.summary);
+        assert!(r.summary.ends_with("To combine them, right-click origin/main and merge it into main, or rebase in a terminal."), "{}", r.summary);
         assert_eq!(r.command, FETCH);
         assert_eq!(f.sha("HEAD"), mine, "left as it is");
         assert_eq!(f.sha("refs/remotes/origin/main"), theirs, "but fetched");

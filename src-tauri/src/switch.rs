@@ -162,7 +162,7 @@ pub(crate) fn rev(repo: &Path, r: &str, env: &[(&str, &str)]) -> Option<String> 
     o.status.success().then(|| String::from_utf8_lossy(&o.stdout).trim().to_string())
 }
 
-fn is_ancestor(repo: &Path, a: &str, b: &str, env: &[(&str, &str)]) -> bool {
+pub(crate) fn is_ancestor(repo: &Path, a: &str, b: &str, env: &[(&str, &str)]) -> bool {
     git_env(repo, &["merge-base", "--is-ancestor", a, b], env).output().is_ok_and(|o| o.status.success())
 }
 

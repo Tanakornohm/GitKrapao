@@ -34,15 +34,19 @@ fn fetch_args(remote: Option<&str>) -> Vec<&str> {
     }
 }
 
-/// Config keys that make fetch or a checkout (switch, fast-forward, stash)
-/// run a program or connect somewhere else, plus fetch/mirror, which could
-/// write outside refs/remotes/. Read from every scope; the trust check keeps
-/// the repo's own (local/worktree) entries. One list for both operations,
-/// so trusting a repo once covers both.
-const TRUST_CONFIG_RE: &str = r"^(core\.(sshcommand|gitproxy|askpass|hookspath|alternaterefscommand|fsmonitor)|credential\..*helper|remote\..*\.(uploadpack|receivepack|vcs|fetch|mirror)|protocol\.(.+\.)?allow|url\..*\.insteadof|hook\..*|filter\..*\.(smudge|clean|process))$";
-/// Hooks fetch (reference-transaction), a checkout, fast-forward or stash, or
-/// the push that deletes a tag on origin (pre-push) runs.
-const TRUST_HOOKS: [&str; 6] = ["reference-transaction", "post-checkout", "post-merge", "post-index-change", "pre-auto-gc", "pre-push"];
+/// Config keys that make fetch, a checkout (switch, fast-forward, stash) or
+/// a merge (its merge drivers) run a program or connect somewhere else, plus
+/// fetch/mirror, which could write outside refs/remotes/. Read from every
+/// scope; the trust check keeps the repo's own (local/worktree) entries. One
+/// list for every operation, so trusting a repo once covers them all.
+const TRUST_CONFIG_RE: &str = r"^(core\.(sshcommand|gitproxy|askpass|hookspath|alternaterefscommand|fsmonitor)|credential\..*helper|remote\..*\.(uploadpack|receivepack|vcs|fetch|mirror)|protocol\.(.+\.)?allow|url\..*\.insteadof|hook\..*|filter\..*\.(smudge|clean|process)|merge\..*\.driver)$";
+/// Hooks fetch (reference-transaction), a checkout, fast-forward or stash,
+/// the push that deletes a tag on origin (pre-push), or a merge and the
+/// commit that concludes it run.
+const TRUST_HOOKS: [&str; 11] = [
+    "reference-transaction", "post-checkout", "post-merge", "post-index-change", "pre-auto-gc", "pre-push",
+    "pre-merge-commit", "prepare-commit-msg", "commit-msg", "pre-commit", "post-commit",
+];
 
 #[derive(Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS), ts(export))]
@@ -864,6 +868,7 @@ mod tests {
             ("filter.x.smudge", "x"),
             ("filter.x.process", "x"),
             ("core.fsmonitor", "x"),
+            ("merge.x.driver", "x"),
         ] {
             f.git(&f.local(), &["config", k, v]);
             let n = Fixture::asks(&asked);
@@ -937,6 +942,13 @@ exit 0
         assert!(asked.borrow()[n].contains("hook pre-push"), "{}", asked.borrow()[n]);
         assert!(f.fetch(true, &asked).ok);
         assert_eq!(Fixture::asks(&asked), n + 1);
+
+        // The hooks a merge and its commit run joined the list the same way.
+        std::fs::write(dir.join("commit-msg"), "#!/bin/sh\nexit 0\n").unwrap();
+        assert_eq!(hash(), Some(trust_hash(&[line("reference-transaction"), line("pre-push"), line("commit-msg")])));
+        assert!(f.fetch(true, &asked).ok);
+        assert_eq!(Fixture::asks(&asked), n + 2, "a commit-msg hook asks once");
+        assert!(asked.borrow()[n + 1].contains("hook commit-msg"), "{}", asked.borrow()[n + 1]);
     }
 
     // Anything that would let --prune delete or overwrite local refs is
