@@ -125,8 +125,9 @@ fn blocked_files(stderr: &str) -> Option<Vec<String>> {
     Some(stderr.lines().filter_map(|x| x.strip_prefix('\t')).map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect())
 }
 
-/// `action` names the step, e.g. "Switching to feat".
-fn stash_text(action: &str, files: &[String]) -> String {
+/// `action` names the step, e.g. "Switching to feat"; `go` what follows the
+/// stash ("switch", "pull"), as on the dialog's OK button.
+fn stash_text(action: &str, files: &[String], go: &str) -> String {
     let mut t = format!("{} would overwrite uncommitted changes in:\n", sanitize(action, 300));
     for f in files.iter().take(MAX_FILES) {
         t += &format!("  {}\n", sanitize(f, 200));
@@ -134,15 +135,26 @@ fn stash_text(action: &str, files: &[String]) -> String {
     if files.len() > MAX_FILES {
         t += &format!("  and {} more\n", files.len() - MAX_FILES);
     }
-    t += "\nStash all uncommitted changes (untracked files included) and switch? You can bring them back later from STASHES.";
+    t += &format!("\nStash all uncommitted changes (untracked files included) and {go}? You can bring them back later from STASHES.");
     t
 }
 
-fn timeout_text() -> String {
+/// `doing`: "Switching", "Pulling".
+pub(crate) fn timeout_text(doing: &str) -> String {
     format!(
-        "Switching took longer than {} minutes and was stopped. The work tree may be partly updated; check it with git status.",
+        "{doing} took longer than {} minutes and was stopped. The work tree may be partly updated; check it with git status.",
         LIMIT.as_secs() / 60
     )
+}
+
+/// Where the changes went when a step had to stash them ("" when it did
+/// not); `safe` after a failed step, whose changes the stash still holds.
+pub(crate) fn stash_note(stashed: &Option<String>, safe: bool) -> String {
+    match stashed {
+        Some(m) if safe => format!(" Your uncommitted changes are safe in stash@{{0}} (\"{m}\")."),
+        Some(m) => format!(" Your uncommitted changes are in stash@{{0}} (\"{m}\")."),
+        None => String::new(),
+    }
 }
 
 pub(crate) fn rev(repo: &Path, r: &str, env: &[(&str, &str)]) -> Option<String> {
@@ -160,8 +172,8 @@ enum Relation { Same, Behind, Ahead, Diverged }
 
 const STASH_PREFIX: &str = "GitKrapao: before ";
 
-/// Why a step stopped the whole switch.
-enum Stop {
+/// Why a step stopped the whole switch (or pull).
+pub(crate) enum Stop {
     /// Spawning git failed; nothing ran.
     Spawn(String),
     /// The user chose Cancel.
@@ -172,15 +184,15 @@ enum Stop {
 
 impl Steps {
     /// Runs one step. If git refuses because uncommitted changes would be
-    /// overwritten, asks (once per switch) whether to stash them, stashes
-    /// with untracked files, and runs the step again.
-    fn run_or_stash(&mut self, repo: &Path, args: &[&str], action: &str, cx: &SwitchCtx, stashed: &mut Option<String>) -> Result<Limited, Stop> {
+    /// overwritten, asks (once per switch or pull) whether to stash them and
+    /// `go` on, stashes with untracked files, and runs the step again.
+    pub(crate) fn run_or_stash(&mut self, repo: &Path, args: &[&str], action: &str, go: &str, cx: &SwitchCtx, stashed: &mut Option<String>) -> Result<Limited, Stop> {
         let r = self.run(repo, args, cx).map_err(Stop::Spawn)?;
         if succeeded(&r) || r.timed_out || stashed.is_some() {
             return Ok(r);
         }
         let Some(files) = blocked_files(&String::from_utf8_lossy(&r.stderr)) else { return Ok(r) };
-        if !(cx.ask)(&stash_text(action, &files)) {
+        if !(cx.ask)(&stash_text(action, &files, go)) {
             return Err(Stop::Cancelled);
         }
         // "Switching to Feature/X" -> "...before switching to Feature/X": only the verb is lowered.
@@ -244,14 +256,9 @@ pub(crate) fn switch_in(top: &str, target: &str, cx: &SwitchCtx) -> GitResult {
 
     let mut steps = Steps::default();
     let mut stashed: Option<String> = None;
-    let stash_note = |stashed: &Option<String>, safe: bool| match stashed {
-        Some(m) if safe => format!(" Your uncommitted changes are safe in stash@{{0}} (\"{m}\")."),
-        Some(m) => format!(" Your uncommitted changes are in stash@{{0}} (\"{m}\")."),
-        None => String::new(),
-    };
     // A step that did not succeed ends the switch with git's reason.
     let failed = |steps: Steps, r: &Limited, what: &str, stashed: &Option<String>| {
-        let why = if r.timed_out { timeout_text() } else { git_error(&String::from_utf8_lossy(&r.stderr), r.status.and_then(|s| s.code()), what) };
+        let why = if r.timed_out { timeout_text("Switching") } else { git_error(&String::from_utf8_lossy(&r.stderr), r.status.and_then(|s| s.code()), what) };
         steps.result(Some(r), format!("{why}{}", stash_note(stashed, true)), false)
     };
     let stopped = |steps: Steps, stop: Stop| match stop {
@@ -265,7 +272,7 @@ pub(crate) fn switch_in(top: &str, target: &str, cx: &SwitchCtx) -> GitResult {
     if !current {
         // --no-guess: never create a branch from a remote one unless asked to here.
         let args: Vec<&str> = if create { vec!["switch", "-c", name, "--track", target] } else { vec!["switch", "--no-guess", name] };
-        let r = match steps.run_or_stash(repo, &args, &format!("Switching to {name}"), cx, &mut stashed) {
+        let r = match steps.run_or_stash(repo, &args, &format!("Switching to {name}"), "switch", cx, &mut stashed) {
             Ok(r) => r,
             Err(stop) => return stopped(steps, stop),
         };
@@ -288,13 +295,13 @@ pub(crate) fn switch_in(top: &str, target: &str, cx: &SwitchCtx) -> GitResult {
             Relation::Behind => {
                 // --no-autostash: merge.autoStash would stash the changes itself and put them
                 // back with conflict markers (exit 0) instead of letting git refuse and us ask.
-                let r = match steps.run_or_stash(repo, &["merge", "--ff-only", "--no-autostash", target], &format!("Fast-forwarding {name} to {short}"), cx, &mut stashed) {
+                let r = match steps.run_or_stash(repo, &["merge", "--ff-only", "--no-autostash", target], &format!("Fast-forwarding {name} to {short}"), "switch", cx, &mut stashed) {
                     Ok(r) => r,
                     Err(stop) => return stopped(steps, stop),
                 };
                 if !succeeded(&r) {
                     let lead = if current { String::new() } else { format!("Switched to {name}, but ") };
-                    let why = if r.timed_out { timeout_text() } else { git_error(&String::from_utf8_lossy(&r.stderr), r.status.and_then(|s| s.code()), "git merge") };
+                    let why = if r.timed_out { timeout_text("Switching") } else { git_error(&String::from_utf8_lossy(&r.stderr), r.status.and_then(|s| s.code()), "git merge") };
                     let note = stash_note(&stashed, true);
                     return steps.result(Some(&r), format!("{lead}could not fast-forward it to {short}: {why}{note}"), false);
                 }
@@ -730,7 +737,7 @@ mod tests {
         assert_eq!(blocked_files(err), Some(vec!["a.txt".to_string(), "b c.txt".to_string()]));
         assert_eq!(blocked_files("fatal: invalid reference: x"), None);
         let many: Vec<String> = (0..25).map(|i| format!("f{i}")).collect();
-        let t = stash_text("feat\u{202e}", &many);
+        let t = stash_text("feat\u{202e}", &many, "switch");
         assert!(t.contains("feat\\u{202e}") && t.contains("f19\n") && !t.contains("f20\n") && t.contains("and 5 more"));
     }
 }
