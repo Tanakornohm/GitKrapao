@@ -2,7 +2,7 @@
 
 A desktop Git client built around a clear commit graph. Every branch gets its own lane, merges are drawn, and large repositories stay smooth.
 
-> It changes a repository only when you ask: **Fetch**, **Pull** (fast-forward only), **Switch branch**, **Create**, **Rename** or **Delete** a branch, **Create** or **Delete** a tag. It never commits, merges or rebases for you. It pushes only when you confirm deleting a tag on origin.
+> It changes a repository only when you ask: **Fetch**, **Pull** (fast-forward only), **Switch branch**, **Merge** a branch, **Create**, **Rename** or **Delete** a branch, **Create** or **Delete** a tag. It commits only to finish a merge you started, and never rebases. It pushes only when you confirm deleting a tag on origin.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/graph-dark.png">
@@ -19,13 +19,14 @@ A desktop Git client built around a clear commit graph. Every branch gets its ow
 - **Fetch:** `git fetch --all --prune`, only when you press it. It never deletes or overwrites a local branch or tag.
 - **Pull:** fast-forward only. It fetches the upstream's remote, then moves the checked-out branch forward if it is only behind. A branch with commits of its own is left as it is, and uncommitted changes in the way are stashed only if you agree.
 - **Switch branch:** double-click a branch. Uncommitted changes are never lost; the app offers to stash them first.
+- **Merge:** right-click a branch and choose **Merge**. The app asks first and stashes uncommitted changes. Conflicts are settled file by file in the WIP card, then **Commit merge** or **Abort merge**. Merge commits are not signed.
 - **Create branch or tag:** right-click a commit. Names are checked as you type, and nothing is pushed.
 - **Rename and delete branch, delete tag:** local only. Deleting warns how many commits would be left on no branch. Two names that differ only in letter case are refused, because Windows stores them as one file.
 - **Undo:** brings a deleted branch or tag back on this machine only. It stops working after `git gc --prune`, and a tag already deleted on origin stays deleted there.
 - **Trust check:** asks before git runs anything a repository's own config or hooks set up.
 - **Output:** a drawer with every git command the app ran and what git printed.
 - **Hide and Solo:** hide branches you don't need, or show only a few.
-- **WIP row and stash nodes:** uncommitted changes and stashes sit in the graph.
+- **WIP row and stash nodes:** uncommitted changes, a merge in progress and stashes sit in the graph.
 - **Commit details and diff view:** unified or split, changed words highlighted, syntax colors for about 20 languages.
 - **Search:** by message, author, SHA or branch.
 - **Other:** light and dark themes, resizable columns, Thai text.
@@ -117,6 +118,7 @@ src-tauri/
   src/lib.rs            Rust commands that run git and hand data to the UI
   src/fetch.rs          fetch, the trust check and the time limit for git
   src/pull.rs           pull: fetch the upstream's remote, then fast-forward
+  src/merge.rs          merge a branch; resolve conflicts, commit or abort the merge
   src/switch.rs         switch branch, fast-forward and stash
   src/create.rs         create a branch or tag at a commit
   src/refedit.rs        rename a branch, delete a branch or tag, and Undo

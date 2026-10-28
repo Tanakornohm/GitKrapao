@@ -417,6 +417,18 @@ dialog.modal::backdrop{background:rgba(10,14,20,.55)}
 .d-file .dir,.d-file .from{color:var(--text-3)}
 .d-file .ns{flex:none;display:flex;gap:6px;font-variant-numeric:tabular-nums}
 
+/* merge in progress (WIP card): each conflict gets its choices on a line of its own */
+.d-file.m-conf{flex-wrap:wrap}
+.m-acts{flex-basis:100%;display:flex;flex-wrap:wrap;gap:4px;padding:2px 0 4px 24px}
+.m-acts .btn{max-width:14em;overflow:hidden;text-overflow:ellipsis}
+.m-acts .btn[aria-disabled="true"],.m-btns .btn[aria-disabled="true"]{opacity:.55;cursor:default}
+.m-box{display:flex;flex-direction:column;gap:6px;margin-top:12px}
+.m-label{font-size:12px;font-weight:600;color:var(--text-2)}
+.m-msg{width:100%;min-height:64px;resize:vertical;padding:6px 8px;border-radius:6px;border:1px solid var(--border);background:var(--panel-2);color:var(--text);font:12px/1.45 ui-monospace,'SF Mono','Cascadia Code',Menlo,Consolas,monospace}
+.m-msg:focus{outline:none;border-color:var(--accent)}
+.m-btns{display:flex;gap:6px}
+.df-sides{margin-bottom:0}
+
 /* fetch and pull (toolbar buttons, ahead/behind, output drawer) */
 .br-row{display:flex;align-items:baseline;gap:6px;min-width:0}
 .ab{font-size:12px;color:var(--text-2);white-space:nowrap;font-variant-numeric:tabular-nums}
