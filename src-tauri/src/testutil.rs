@@ -1,4 +1,4 @@
-//! Test helpers shared by create and refedit: a temp repo that never sees
+//! Test helpers shared by the operations' tests: a temp repo that never sees
 //! the user's own git config, with every native question recorded.
 
 use crate::create::OpCtx;
@@ -103,6 +103,14 @@ impl Fixture {
         self.git(&["remote", "add", "origin", &bare.to_string_lossy().replace('\\', "/")]);
         self.git(&["push", "-q", "-u", "origin", "main"]);
         bare
+    }
+    /// Writes hook `name` of the repo.
+    pub(crate) fn hook(&self, name: &str, body: &str) {
+        std::fs::write(self.repo().join(".git").join("hooks").join(name), body).unwrap();
+    }
+    /// A path in the temp folder, with forward slashes, for a hook to touch.
+    pub(crate) fn marker(&self, name: &str) -> String {
+        self.dir.join(name).to_string_lossy().replace('\\', "/")
     }
     /// The context run_op would give an operation, answered by this fixture.
     pub(crate) fn op<R>(&self, undo: &UndoStore, key: &str, f: impl FnOnce(&OpCtx) -> R) -> R {

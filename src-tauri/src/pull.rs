@@ -14,11 +14,11 @@ use super::switch::{rev, stash_note, succeeded, timeout_text, Steps, Stop, Switc
 use super::*;
 
 /// origin/main for refs/remotes/origin/main, main for refs/heads/main.
-fn short(full: &str) -> &str {
+pub(crate) fn short(full: &str) -> &str {
     full.strip_prefix("refs/remotes/").or_else(|| full.strip_prefix("refs/heads/")).unwrap_or(full)
 }
 
-fn plural(n: u32) -> String {
+pub(crate) fn plural(n: u32) -> String {
     if n == 1 { "1 commit".into() } else { format!("{n} commits") }
 }
 
@@ -43,7 +43,7 @@ fn upstream_of(repo: &Path, head: &str, env: &[(&str, &str)]) -> Result<Option<(
 }
 
 /// Commits only `a` has, and commits only `b` has.
-fn counts(repo: &Path, a: &str, b: &str, env: &[(&str, &str)]) -> Result<(u32, u32), String> {
+pub(crate) fn counts(repo: &Path, a: &str, b: &str, env: &[(&str, &str)]) -> Result<(u32, u32), String> {
     let out = git_env(repo, &["rev-list", "--left-right", "--count", &format!("{a}...{b}"), "--"], env)
         .output()
         .map_err(spawn_error)?;

@@ -35,13 +35,14 @@ fn fetch_args(remote: Option<&str>) -> Vec<&str> {
 }
 
 /// Config keys that make fetch, a checkout (switch, fast-forward, stash) or
-/// a merge (its merge drivers) run a program or connect somewhere else, plus
-/// fetch/mirror, which could write outside refs/remotes/. Read from every
-/// scope; the trust check keeps the repo's own (local/worktree) entries. One
-/// list for every operation, so trusting a repo once covers them all.
-const TRUST_CONFIG_RE: &str = r"^(core\.(sshcommand|gitproxy|askpass|hookspath|alternaterefscommand|fsmonitor)|credential\..*helper|remote\..*\.(uploadpack|receivepack|vcs|fetch|mirror)|protocol\.(.+\.)?allow|url\..*\.insteadof|hook\..*|filter\..*\.(smudge|clean|process)|merge\..*\.driver)$";
+/// a merge (its merge drivers) run a program or connect somewhere else (a
+/// push too: pushurl and pushInsteadOf), plus fetch/mirror, which could
+/// write outside refs/remotes/. Read from every scope; the trust check keeps
+/// the repo's own (local/worktree) entries. One list for every operation, so
+/// trusting a repo once covers them all.
+const TRUST_CONFIG_RE: &str = r"^(core\.(sshcommand|gitproxy|askpass|hookspath|alternaterefscommand|fsmonitor)|credential\..*helper|remote\..*\.(uploadpack|receivepack|vcs|fetch|mirror|pushurl)|protocol\.(.+\.)?allow|url\..*\.(push)?insteadof|hook\..*|filter\..*\.(smudge|clean|process)|merge\..*\.driver)$";
 /// Hooks fetch (reference-transaction), a checkout, fast-forward or stash,
-/// the push that deletes a tag on origin (pre-push), or a merge and the
+/// a push (pre-push: Push, or deleting a tag on origin), or a merge and the
 /// commit that concludes it run.
 const TRUST_HOOKS: [&str; 11] = [
     "reference-transaction", "post-checkout", "post-merge", "post-index-change", "pre-auto-gc", "pre-push",
@@ -495,7 +496,7 @@ fn trust_text(path: &str, op: &str, new_repo: bool, remotes: &[(String, String)]
 /* ---------- result text ---------- */
 
 /// `git remote -v` shows URLs after insteadOf rewriting.
-fn remote_urls(repo: &Path, env: &[(&str, &str)]) -> Result<Vec<(String, String)>, String> {
+pub(crate) fn remote_urls(repo: &Path, env: &[(&str, &str)]) -> Result<Vec<(String, String)>, String> {
     let out = git_env(repo, &["remote", "-v"], env).output().map_err(spawn_error)?;
     if !out.status.success() {
         let msg = String::from_utf8_lossy(&out.stderr).trim().to_string();
@@ -512,7 +513,7 @@ fn remote_urls(repo: &Path, env: &[(&str, &str)]) -> Result<Vec<(String, String)
 }
 
 /// ssh://, git+ssh://, ssh+git:// or scp-style host:path (but not C:\…).
-fn is_ssh_url(url: &str) -> bool {
+pub(crate) fn is_ssh_url(url: &str) -> bool {
     let u = url.to_ascii_lowercase();
     if ["ssh://", "git+ssh://", "ssh+git://"].iter().any(|p| u.starts_with(p)) {
         return true;
@@ -527,12 +528,15 @@ fn is_ssh_url(url: &str) -> bool {
     }
 }
 
+/// Added to a timeout over SSH (fetch, push).
+pub(crate) const SSH_HINT: &str = " The remote uses SSH: make sure ssh-agent is running and your key is added (ssh-add).";
+
 /// One line for the banner. git's own stderr is kept next to it.
 fn fetch_summary(ok: bool, timed_out: bool, code: Option<i32>, stderr: &str, ssh: bool) -> String {
     if timed_out {
         let mut s = format!("Fetch took longer than {} seconds and was stopped.", LIMIT.as_secs());
         if ssh {
-            s += " The remote uses SSH: make sure ssh-agent is running and your key is added (ssh-add).";
+            s += SSH_HINT;
         }
         return s;
     }
@@ -547,16 +551,22 @@ fn fetch_summary(ok: bool, timed_out: bool, code: Option<i32>, stderr: &str, ssh
             n => format!("Fetched: {n} refs updated."),
         };
     }
+    remote_trouble(stderr, "fetch").unwrap_or_else(|| git_error(stderr, code, "git fetch"))
+}
+
+/// A sign-in, SSH host key or network failure in git's text, in words the
+/// user can act on; `again` is what to do afterwards ("fetch", "push").
+pub(crate) fn remote_trouble(stderr: &str, again: &str) -> Option<String> {
     let l = stderr.to_ascii_lowercase();
     let has = |words: &[&str]| words.iter().any(|w| l.contains(w));
     if has(&["authentication failed", "could not read username", "could not read password", "invalid username or password", "permission denied (publickey", "access denied"]) {
-        "Authentication failed. Sign in to the remote (Git Credential Manager, or ssh-add for SSH keys), then fetch again.".into()
+        Some(format!("Authentication failed. Sign in to the remote (Git Credential Manager, or ssh-add for SSH keys), then {again} again."))
     } else if has(&["host key verification failed"]) {
-        "SSH does not know this host yet. Connect once from a terminal to accept its key, then fetch again.".into()
+        Some(format!("SSH does not know this host yet. Connect once from a terminal to accept its key, then {again} again."))
     } else if has(&["could not resolve host", "could not resolve hostname", "network is unreachable", "failed to connect", "connection timed out", "connection refused", "no route to host"]) {
-        "Could not reach the remote. Check your network connection.".into()
+        Some("Could not reach the remote. Check your network connection.".into())
     } else {
-        git_error(stderr, code, "git fetch")
+        None
     }
 }
 

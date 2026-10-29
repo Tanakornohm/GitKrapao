@@ -1,4 +1,4 @@
-// Pull button (fast-forward only) between Fetch and Create branch, against a
+// Pull button (fast-forward only) between Fetch and Push, against a
 // fake __TAURI__ whose `pull` stays pending until the probe resolves it. Off
 // without a branch or an upstream; while a pull runs nothing polls and Fetch
 // is off; afterwards the graph syncs once. A pull that cannot fast-forward
@@ -48,8 +48,8 @@ run(async () => {
   await wait(300);
   ok(!btn.hidden && $('.tb-mid').contains(btn), 'pull button shown in the middle of the toolbar');
   const mid = [...$('.tb-mid').children].map(e => e.id);
-  ok(mid.indexOf('fetchBtn') + 1 === mid.indexOf('pullBtn') && mid.indexOf('pullBtn') + 1 === mid.indexOf('branchBtn'),
-    'between Fetch and Create branch', mid.join(','));
+  ok(mid.indexOf('fetchBtn') + 1 === mid.indexOf('pullBtn') && mid.indexOf('pullBtn') + 1 === mid.indexOf('pushBtn'),
+    'between Fetch and Push', mid.join(','));
   const bs = getComputedStyle(btn);
   ok(btn.textContent.trim() === '' && btn.getAttribute('aria-label') === 'Pull' && bs.backgroundColor === 'rgba(0, 0, 0, 0)',
     'icon only, no background', JSON.stringify([btn.textContent, btn.getAttribute('aria-label'), bs.backgroundColor]));

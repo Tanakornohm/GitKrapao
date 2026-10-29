@@ -15,6 +15,7 @@ mod create;
 mod fetch;
 mod merge;
 mod pull;
+mod push;
 mod refedit;
 mod switch;
 #[cfg(test)]
@@ -203,7 +204,7 @@ struct AppState {
     stream: Mutex<Option<Stream>>,
     next_gen: AtomicU64,
     dirs: Mutex<HashMap<String, GitDirs>>,
-    /// Operations (fetch, pull, switch, create, rename, delete, undo) running, by lock key (GitDirs::lock_key): one per repo.
+    /// Operations (fetch, pull, push, merge, switch, create, rename, delete, undo) running, by lock key (GitDirs::lock_key): one per repo.
     busy_repos: fetch::OpRegistry,
     /// The last deleted branch or tag per repo, for Undo (the page holds only its token).
     undo: refedit::UndoStore,
@@ -1542,7 +1543,7 @@ pub fn run() {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![pick_repo, open_repo, start_history, stop_history, history_page, sync_history, commit_detail, file_diff, branch_tracking, work_status, list_stashes, pull_requests, open_url, repo_fingerprint, fetch::fetch, fetch::list_remotes, pull::pull, switch::switch_branch, merge::merge_branch, merge::resolve_conflict, merge::commit_merge, merge::abort_merge, create::create_branch, create::create_tag, refedit::rename_branch, refedit::delete_branch, refedit::delete_tag, refedit::restore_ref])
+        .invoke_handler(tauri::generate_handler![pick_repo, open_repo, start_history, stop_history, history_page, sync_history, commit_detail, file_diff, branch_tracking, work_status, list_stashes, pull_requests, open_url, repo_fingerprint, fetch::fetch, fetch::list_remotes, pull::pull, push::push, switch::switch_branch, merge::merge_branch, merge::resolve_conflict, merge::commit_merge, merge::abort_merge, create::create_branch, create::create_tag, refedit::rename_branch, refedit::delete_branch, refedit::delete_tag, refedit::restore_ref])
         .build(tauri::generate_context!())
         .expect("error while building GitKrapao")
         .run(|app, event| {

@@ -1426,7 +1426,7 @@ async function loadTracking(){
     const list = await invoke('branch_tracking', { path });
     if (seq !== trackSeq || !current || current.path !== path) return;
     S.track = new Map(list.map(t => [t.name, t]));
-    renderSide(); renderHeadTrack(); updatePullBtn();
+    renderSide(); renderHeadTrack(); updatePullBtn(); updatePushBtn();
   } catch (e) { /* the counts are extras; the panel works without them */ }
 }
 
@@ -2799,9 +2799,9 @@ const BUSY = 'busy';           // backend error while an operation runs in the r
 const BUSY_MSG = 'Another Git operation is already running in this repository.';
 // branch / tag: create one; delBranch / delTag: delete one; restore: Undo a delete;
 // merge, resolve, commitMerge, abortMerge: start a merge and finish it (see mergeBox).
-type OpKind = 'fetch' | 'pull' | 'switch' | 'branch' | 'tag' | 'rename' | 'delBranch' | 'delTag' | 'restore'
+type OpKind = 'fetch' | 'pull' | 'push' | 'switch' | 'branch' | 'tag' | 'rename' | 'delBranch' | 'delTag' | 'restore'
   | 'merge' | 'resolve' | 'commitMerge' | 'abortMerge';
-const OP_BUSY: Record<OpKind, string> = { fetch: 'Fetching all remotes…', pull: 'Pulling…', switch: 'Switching branch…', branch: 'Creating branch…', tag: 'Creating tag…',
+const OP_BUSY: Record<OpKind, string> = { fetch: 'Fetching all remotes…', pull: 'Pulling…', push: 'Pushing…', switch: 'Switching branch…', branch: 'Creating branch…', tag: 'Creating tag…',
   rename: 'Renaming branch…', delBranch: 'Deleting branch…', delTag: 'Deleting tag…', restore: 'Restoring…',
   merge: 'Merging…', resolve: 'Resolving conflict…', commitMerge: 'Committing merge…', abortMerge: 'Aborting merge…' };
 interface RepoOp { kind: OpKind; pending: { info: RepoInfo; keep: boolean; manual: boolean } | null }   // pending: the load asked for meanwhile
@@ -2834,6 +2834,7 @@ function updateFetchBtn(){
   b.title = op ? OP_BUSY[op.kind] : !current ? NO_REPO : none ? 'No remotes'
     : cap || 'Fetch all remotes (Ctrl/⌘ Shift F)';
   updatePullBtn();
+  updatePushBtn();
   updateBranchBtn();
   updateMergeCard();
   const off = opOff();
@@ -2964,6 +2965,33 @@ function updatePullBtn(){
 }
 function runPull(){
   if (NATIVE && !pullOff()) runOp('pull', path => invoke('pull', { path }));
+}
+
+/* Push: the backend pushes the checked-out branch to the same name on its
+   push remote, never forced; a branch without an upstream is published
+   (asked first) and then tracks it. Where it goes depends on config the
+   page does not read (pushRemote, pushDefault), so the tooltip names only
+   the branch. Button and Ctrl/⌘ Shift P. */
+function pushOff(){
+  const op = current ? ops.get(current.lockKey) : undefined, name = headBranch();
+  return op ? OP_BUSY[op.kind] : !current ? NO_REPO : capOff()
+    || (!name ? 'No branch checked out' : !S.refs?.headSha ? `${name} has no commits yet`
+    : !(S.remotes && S.remotes.size) ? 'No remotes' : '');
+}
+function updatePushBtn(){
+  if (!NATIVE) return;
+  const b = $('#pushBtn'), op = current ? ops.get(current.lockKey) : undefined, off = pushOff();
+  const here = !!op && op.kind === 'push', name = headBranch();
+  b.setAttribute('aria-disabled', String(!!off));
+  b.setAttribute('aria-busy', String(here));
+  b.classList.toggle('running', here);
+  b.setAttribute('aria-label', here ? 'Pushing' : 'Push');
+  // Without an upstream (once branch_tracking has answered) the push publishes it.
+  const what = S.track && !S.track.has(name) ? `Publish ${name}: push it and track it` : `Push ${name}`;
+  b.title = off || `${what} (Ctrl/⌘ Shift P)`;
+}
+function runPush(){
+  if (NATIVE && !pushOff()) runOp('push', path => invoke('push', { path }));
 }
 /* ref: refs/heads/x, or refs/remotes/<remote>/x (the backend makes a local
    branch that tracks it, or uses the local branch of that name). */
@@ -3239,6 +3267,7 @@ document.addEventListener('keydown', e => {
     if ((mod && e.key.toLowerCase() === 'r') || e.key === 'F5') { e.preventDefault(); refresh(); return; }
     if (mod && e.shiftKey && e.key.toLowerCase() === 'f') { e.preventDefault(); runFetch(); return; }
     if (mod && e.shiftKey && e.key.toLowerCase() === 'l') { e.preventDefault(); runPull(); return; }
+    if (mod && e.shiftKey && e.key.toLowerCase() === 'p') { e.preventDefault(); runPush(); return; }
     if (mod && e.key.toLowerCase() === 'o') { e.preventDefault(); pickRepo(); return; }
     // Tabs. preventDefault keeps the WebView from acting on them itself.
     if (mod && e.key.toLowerCase() === 't') { e.preventDefault(); newTab(); return; }
@@ -3335,6 +3364,8 @@ if (NATIVE) {
   $('#fetchBtn').hidden = false;
   $('#pullBtn').hidden = false;
   $('#pullBtn').addEventListener('click', runPull);
+  $('#pushBtn').hidden = false;
+  $('#pushBtn').addEventListener('click', runPush);
   $('#branchBtn').hidden = false;
   $('#branchBtn').addEventListener('click', () => { const c = branchTarget(); if (c) openCreate('branch', c); });
   $('#branchBtn').addEventListener('pointerenter', updateBranchBtn);
