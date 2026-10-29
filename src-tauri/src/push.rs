@@ -52,19 +52,33 @@ fn branch_of(repo: &Path, head: &str, env: &[(&str, &str)]) -> Result<Branch, St
 
 const MAX_URLS: usize = 20;
 
+/// What the push does to the branch on the remote.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Dest {
+    /// Moves it forward (or finds it up to date).
+    Existing,
+    /// Creates it and makes it the upstream: the branch had none.
+    Publish,
+    /// Creates again the upstream this repo no longer has (deleted on the
+    /// remote and pruned, as when a pull request completes).
+    Recreate,
+}
+
 /// The question asked before pushing, or None when none is needed: the push
-/// publishes the branch (and sets its upstream), or a push URL is not a
-/// server (a folder or share), where git runs that repository's own hooks.
-fn question(name: &str, remote: &str, urls: &[String], publish: bool) -> Option<String> {
+/// creates the remote branch, or a push URL is not a server (a folder or
+/// share), where git runs that repository's own hooks.
+fn question(name: &str, remote: &str, urls: &[String], dest: Dest) -> Option<String> {
     let folder = urls.is_empty() || !urls.iter().all(|u| network_url(u));
-    if !publish && !folder {
+    if dest == Dest::Existing && !folder {
         return None;
     }
     let (n, r) = (sanitize(name, 120), sanitize(remote, 60));
-    let mut t = if publish {
-        format!("{n} has no upstream branch yet. Push it to {r} as {n} and track {r}/{n} from now on?\n\n")
-    } else {
-        format!("Push {n} to {r}/{n}?\n\n")
+    let mut t = match dest {
+        Dest::Publish => format!("{n} has no upstream branch yet. Push it to {r} as {n} and track {r}/{n} from now on?\n\n"),
+        Dest::Recreate => format!(
+            "{r}/{n}, the upstream of {n}, is gone: it was probably deleted on {r}, for example when its pull request was completed. Push {n} to create it on {r} again?\n\n"
+        ),
+        Dest::Existing => format!("Push {n} to {r}/{n}?\n\n"),
     };
     for u in urls.iter().take(MAX_URLS) {
         t += &format!("  {}\n", sanitize(&no_userinfo(u), 200));
@@ -170,7 +184,8 @@ pub(crate) fn push_in(top: &str, o: &OpCtx) -> GitResult {
     // 2. Against what this repo last fetched of the remote branch, when it has it.
     let seen = if tracked && !b.upstream.is_empty() { b.upstream.clone() } else { format!("refs/remotes/{to}") };
     let mut ahead = None;
-    if rev(repo, &seen, cx.env).is_some() {
+    let fetched = rev(repo, &seen, cx.env).is_some();
+    if fetched {
         let (mine, theirs) = match counts(repo, &head, &seen, cx.env) {
             Ok(c) => c,
             Err(e) => return refused(format!("Could not compare {name} with {to}: {e}")),
@@ -205,7 +220,8 @@ pub(crate) fn push_in(top: &str, o: &OpCtx) -> GitResult {
         .output()
         .map(|out| String::from_utf8_lossy(&out.stdout).lines().map(|u| u.trim().to_string()).filter(|u| !u.is_empty()).collect())
         .unwrap_or_default();
-    if let Some(text) = question(name, &remote, &urls, publish) {
+    let dest = if publish { Dest::Publish } else if tracked && !fetched { Dest::Recreate } else { Dest::Existing };
+    if let Some(text) = question(name, &remote, &urls, dest) {
         let tail = format!("push {} to {}?", sanitize(name, 120), sanitize(&remote, 60));
         if !(o.confirm)(&tail, "Push", "Cancel", &text) {
             return GitResult::not_run("git push".into(), "Push cancelled: nothing was pushed.", true);
@@ -518,20 +534,51 @@ mod tests {
         assert_eq!(f.origin("main"), before);
 
         f.git(&["config", "remote.origin.pushurl", "https://me:SECRET@example.invalid/r.git"]);
+        f.git(&["config", "url.https://me:TOKEN@unused.invalid/.pushInsteadOf", "https://other.invalid/"]);
         let asked = f.confirms.borrow().len();
         let r = f.push();
         assert!(!r.ok && r.summary == "Could not reach the remote. Check your network connection.", "{}: {}", r.summary, r.stderr);
         assert_eq!(f.confirms.borrow().len(), asked, "a server URL asks nothing");
+        // Both are new in the repo's config: asked again, without the credentials.
+        let t = f.trusted.borrow().last().unwrap().clone();
+        assert!(t.contains("remote.origin.pushurl = https://example.invalid/r.git") && t.contains("url.https://unused.invalid/.pushinsteadof = "), "{t}");
+        assert!(!t.contains("SECRET") && !t.contains("TOKEN"), "{t}");
     }
 
     #[test]
     fn the_question_shows_urls_without_credentials() {
-        let q = question("feat", "origin", &["https://me:SECRET@dev.azure.com/o/p/_git/r".into()], true).unwrap();
+        let q = question("feat", "origin", &["https://me:SECRET@dev.azure.com/o/p/_git/r".into()], Dest::Publish).unwrap();
         assert_eq!(q, "feat has no upstream branch yet. Push it to origin as feat and track origin/feat from now on?\n\n  https://dev.azure.com/o/p/_git/r");
-        assert_eq!(question("main", "origin", &["git@github.com:o/r.git".into()], false), None);
-        let q = question("main", "origin", &["git@github.com:o/r.git".into(), "//server/share/r.git".into()], false).unwrap();
+        assert_eq!(question("main", "origin", &["git@github.com:o/r.git".into()], Dest::Existing), None);
+        let q = question("main", "origin", &["git@github.com:o/r.git".into(), "//server/share/r.git".into()], Dest::Existing).unwrap();
         assert!(q.starts_with("Push main to origin/main?\n\n  git@github.com:o/r.git\n  //server/share/r.git\n\norigin is a folder"), "{q}");
-        assert!(question("main", "origin", &[], false).unwrap().contains("origin is a folder"), "no URL read: asked");
+        assert!(question("main", "origin", &[], Dest::Existing).unwrap().contains("origin is a folder"), "no URL read: asked");
+        let q = question("feat", "origin", &["https://dev.azure.com/o/p/_git/r".into()], Dest::Recreate).unwrap();
+        assert!(q.starts_with("origin/feat, the upstream of feat, is gone") && q.contains("Push feat to create it on origin again?"), "{q}");
+    }
+
+    // The upstream was deleted on the remote and pruned here (a completed
+    // pull request): asked before creating it again; its upstream stays.
+    #[test]
+    fn asks_before_recreating_a_deleted_upstream() {
+        let f = Fixture::new("push-gone");
+        let bare = f.bare_origin();
+        f.git(&["switch", "-q", "-c", "feat"]);
+        f.git(&["push", "-q", "-u", "origin", "feat"]);
+        f.git_in(&bare, &["branch", "-q", "-D", "feat"]);
+        f.git(&["fetch", "-q", "--prune"]);
+        let tip = f.commit("more");
+        f.answers.borrow_mut().extend([false]);
+        let r = f.push();
+        assert!(r.cancelled && r.summary == "Push cancelled: nothing was pushed.", "{}", r.summary);
+        let q = f.confirms.borrow()[0].text.clone();
+        assert!(q.starts_with("origin/feat, the upstream of feat, is gone"), "{q}");
+        assert!(f.git_in(&bare, &["branch", "--list", "feat"]).is_empty());
+
+        let r = f.push();
+        assert!(r.ok && r.summary == "Pushed feat to origin as a new branch.", "{}: {}", r.summary, r.stderr);
+        assert_eq!(r.command, format!("{PUSH} -- origin refs/heads/feat:refs/heads/feat"), "the upstream is set already");
+        assert_eq!(f.origin("feat"), tip);
     }
 
     // A hung pre-push hook is stopped.

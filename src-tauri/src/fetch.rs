@@ -7,7 +7,7 @@
 //! - refspecs that would write outside refs/remotes/ are refused;
 //! - 90 s limit, then the whole process tree is killed.
 
-use super::refedit::DeletedRef;
+use super::refedit::{no_userinfo, DeletedRef};
 use super::*;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
@@ -318,14 +318,26 @@ pub(crate) struct Risk {
     hash: Option<String>,
 }
 
+/// `e` as the dialog shows it: a URL in it (remote.<name>.pushurl's value,
+/// the base of url.<base>.insteadOf / pushInsteadOf) without its
+/// credentials. The hash keeps the entry as it is.
+fn shown_entry(e: &ConfigEntry) -> (String, Option<String>) {
+    let key = match e.key.strip_prefix("url.").and_then(|r| r.rsplit_once('.')) {
+        Some((base, last)) => format!("url.{}.{last}", no_userinfo(base)),
+        None => e.key.clone(),
+    };
+    let value = e.value.as_deref().map(|v| if e.key.ends_with(".pushurl") { no_userinfo(v) } else { v.to_string() });
+    (key, value)
+}
+
 pub(crate) fn assess(repo: &Path, entries: &[ConfigEntry], env: &[(&str, &str)]) -> Risk {
     let mut shown = Vec::new();
     let mut hashed = Vec::new();
     for e in risky_entries(entries) {
         let v = e.value.as_deref();
-        shown.push(match v {
-            Some(v) => format!("{} = {}", sanitize(&e.key, 120), sanitize(v, 200)),
-            None => sanitize(&e.key, 120),
+        shown.push(match shown_entry(e) {
+            (key, Some(v)) => format!("{} = {}", sanitize(&key, 120), sanitize(&v, 200)),
+            (key, None) => sanitize(&key, 120),
         });
         hashed.push(format!("{}\t{}\t{}", e.scope, e.key, v.unwrap_or("")));
     }

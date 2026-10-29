@@ -18,7 +18,7 @@ A desktop Git client built around a clear commit graph. Every branch gets its ow
 - **Left panel:** local and remote branches with ahead/behind, stashes, and Azure DevOps pull requests.
 - **Fetch:** `git fetch --all --prune`, only when you press it. It never deletes or overwrites a local branch or tag.
 - **Pull:** fast-forward only. It fetches the upstream's remote, then moves the checked-out branch forward if it is only behind. A branch with commits of its own is left as it is, and uncommitted changes in the way are stashed only if you agree.
-- **Push:** the checked-out branch, to the branch of the same name on its remote, never forced or signed. A branch without an upstream is published after a question. One whose remote branch has commits it lacks is refused: pull or merge first.
+- **Push:** the checked-out branch, to the branch of the same name on its remote, never forced or signed. A branch without an upstream is published after a question, and so is one whose remote branch was deleted (as when its pull request was completed). One whose remote branch has commits it lacks is refused: pull or merge first.
 - **Switch branch:** double-click a branch. Uncommitted changes are never lost; the app offers to stash them first.
 - **Merge:** right-click a branch and choose **Merge**. The app asks first and stashes uncommitted changes. Conflicts are settled file by file in the WIP card, then **Commit merge** or **Abort merge**. Merge commits are not signed.
 - **Create branch or tag:** right-click a commit. Names are checked as you type, and nothing is pushed.
