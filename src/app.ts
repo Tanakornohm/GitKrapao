@@ -2464,6 +2464,7 @@ async function loadRepo(info: RepoInfo, { keep = false, manual = false }: { keep
   busy = true; busyPath = info.path; document.body.classList.add('loading');
   if (!keep) { $('#stats').textContent = 'Loading history…'; closeDiff(); }
   const hg = hiddenGen, hidden = hiddenList(info.path), solo = soloList(info.path);
+  let fetchNow = false;   // a load that opens the repo (not a refresh) where fetching is allowed: fetchOnOpen
   try {
     // A refresh reloads as deep as the user had scrolled, so the view stays put.
     const want = keep ? Math.max(PAGE, S.commits.length) : PAGE;
@@ -2489,6 +2490,7 @@ async function loadRepo(info: RepoInfo, { keep = false, manual = false }: { keep
     addRecent(info);   // lanes.last is written by saveTabs, without lockKey
     hideError();
     loadTracking(); loadStashes(); loadPrs({ force: manual }); loadWip({ force: true });
+    fetchNow = !keep && st.fetchOnOpen;
   } catch (e) {
     if (seq !== loadSeq) return;   // superseded: its error (a 'stale' stream included) is nobody's business
     const op = String(e) === BUSY ? ops.get(info.lockKey) : undefined;
@@ -2509,6 +2511,7 @@ async function loadRepo(info: RepoInfo, { keep = false, manual = false }: { keep
     if (seq === loadSeq) {
       busy = false; busyPath = null; document.body.classList.remove('loading');
       tabLoading.hidden = true;
+      if (fetchNow) fetchOnOpen(info);
       // Branches were hidden or shown while this ran with the old list. Read
       // current when it runs: a tab switch in between leaves it null.
       if (hg !== hiddenGen && current) setTimeout(() => { if (current) loadRepo(current, { keep: true }); }, 0);
@@ -2884,10 +2887,12 @@ async function loadRemotes(){
    `done` runs once the result is logged, in the active tab or not (rename and
    delete update the hide/solo lists there and show the Undo bar); it returns
    true when those lists changed, and the active repo then reloads in full
-   instead of syncing. Resolves to the result, or null when nothing ran. */
-interface OpOpts { switching?: boolean; done?: (r: GitResult, info: RepoInfo) => boolean }
+   instead of syncing. `quiet` (the fetch on open, which nobody pressed): a
+   failure is only logged, with no banner, drawer or tab mark. Resolves to
+   the result, or null when nothing ran. */
+interface OpOpts { switching?: boolean; quiet?: boolean; done?: (r: GitResult, info: RepoInfo) => boolean }
 async function runOp(kind: OpKind, call: (path: string) => Promise<GitResult>,
-                     { switching = kind === 'switch', done }: OpOpts = {}): Promise<GitResult | null>{
+                     { switching = kind === 'switch', quiet = false, done }: OpOpts = {}): Promise<GitResult | null>{
   if (!NATIVE || !current || opHere() || capOff()) return null;
   hideUndo();   // its token may be the one this operation changes (Undo itself included)
   const info = current, key = info.lockKey, at = new Date();
@@ -2906,7 +2911,7 @@ async function runOp(kind: OpKind, call: (path: string) => Promise<GitResult>,
   }
   logOp(at, info.name, r);
   const listsChanged = done ? done(r, info) : false;
-  const failed = !r.ok && !r.cancelled;
+  const failed = !r.ok && !r.cancelled && !quiet;
   if (current?.lockKey !== key) {
     if (failed) tabs.list.forEach(t => { if (t.info?.lockKey === key) t.err = true; });
     else if (r.ok) opErr.delete(key);
@@ -2939,6 +2944,24 @@ async function runOp(kind: OpKind, call: (path: string) => Promise<GitResult>,
 }
 function runFetch(){
   if (S.remotes && S.remotes.size) runOp('fetch', path => invoke('fetch', { path }));
+}
+
+/* Fetch on open: the first load that opens a repository in this session (app
+   start, opening it, its tab's first activation; not a refresh) fetches
+   every remote once, where fetching was allowed before (StreamInfo.fetchOnOpen).
+   Quiet: the backend never asks (a repo the trust check would ask about is
+   skipped) and Git Credential Manager may not prompt; a failure only goes
+   to the Output drawer. Otherwise it is the button's fetch: a spinner, the
+   repo's other operations wait, it counts toward MAX_OPS, and the graph
+   syncs afterwards. By lock key (linked worktrees share their remote refs).
+   An operation already running there, or the cap, leaves it for the next
+   load that opens the repo. */
+const fetchedOnOpen = new Set<string>();
+function fetchOnOpen(info: RepoInfo){
+  if (fetchedOnOpen.has(info.lockKey) || !current || current.path !== info.path || !(S.remotes && S.remotes.size)) return;
+  if (opHere() || capOff()) return;
+  fetchedOnOpen.add(info.lockKey);
+  runOp('fetch', path => invoke('fetch', { path, quiet: true }), { quiet: true });
 }
 
 /* Pull: the backend fetches the upstream's remote, then fast-forwards the

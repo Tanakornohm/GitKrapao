@@ -32,8 +32,8 @@ export interface Commands {
   branch_tracking: { args: { path: string }; result: Track[] };
   /** null while an operation (fetch, switch, create) runs in the repo: skip this poll. */
   repo_fingerprint: { args: { path: string }; result: string | null };
-  /** Rejects with 'busy' when an operation already runs in the repo. */
-  fetch: { args: { path: string }; result: GitResult };
+  /** Rejects with 'busy' when an operation already runs in the repo. quiet: the fetch on open (never asks; no sign-in prompt). */
+  fetch: { args: { path: string; quiet?: boolean }; result: GitResult };
   /** Fetches the upstream's remote, then fast-forwards the checked-out branch. Rejects with 'busy' like fetch. */
   pull: { args: { path: string }; result: GitResult };
   push: { args: { path: string }; result: GitResult };

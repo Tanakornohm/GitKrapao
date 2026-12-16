@@ -445,6 +445,14 @@ pub(crate) fn allow_repo(app: &tauri::AppHandle, state: &AppState, top: &str) {
     }
 }
 
+/// Fetching was allowed in this repo: it was picked in the folder dialog, or
+/// a fetch (or pull, push) there passed the question about a repo never
+/// fetched in. Only then does the UI fetch when the repo opens (`fetch_quiet`).
+pub(crate) fn fetch_allowed(store: &Path, store_lock: &Mutex<()>, top: &str) -> bool {
+    let _g = store_lock.lock().unwrap();
+    load_store(store).repos.get(&path_key(Path::new(top))).is_some_and(|e| e.fetch)
+}
+
 /* ---------- dialog text ---------- */
 
 /// Control and bidi/format characters are shown as escapes, so a value cannot
@@ -672,6 +680,36 @@ pub(crate) fn fetch_remote(top: &str, common_dir: &Path, op: &str, remote: Optio
     }
 }
 
+/// For a fetch nobody pressed: Git Credential Manager may use the sign-in it
+/// has saved but never opens a window or prompt (it fails instead). git's
+/// own prompt is off for every call (GIT_TERMINAL_PROMPT=0 in git_command).
+/// "never" rather than "false": older GCM versions only knew never/auto/always.
+const QUIET_ENV: [(&str, &str); 1] = [("GCM_INTERACTIVE", "never")];
+
+/// Summary of a fetch on open that would have needed the trust question.
+pub(crate) const QUIET_SKIPPED: &str = "Fetch on open skipped: GitKrapao has to ask you about this repository first. Press Fetch to answer.";
+
+/// The fetch the UI runs once when a repo opens, where fetching was allowed
+/// before (`fetch_allowed`): every remote, as the Fetch button, but it never
+/// asks anything. When the trust check would ask (config or hooks changed
+/// since they were approved), nothing runs and the result is `cancelled`
+/// with `QUIET_SKIPPED`; `cx.ask` is never called. Sign-in prompts are off
+/// (`QUIET_ENV`).
+pub(crate) fn fetch_quiet(top: &str, common_dir: &Path, cx: &FetchCtx) -> GitResult {
+    let asked = std::cell::Cell::new(false);
+    let ask = |_: &str| {
+        asked.set(true);
+        false
+    };
+    let env: Vec<(&str, &str)> = cx.env.iter().copied().chain(QUIET_ENV).collect();
+    let quiet = FetchCtx { store: cx.store, store_lock: cx.store_lock, ask: &ask, limit: cx.limit, env: &env, pid: cx.pid };
+    let mut r = fetch_remote(top, common_dir, "Fetch", None, &quiet);
+    if asked.get() {
+        r.summary = QUIET_SKIPPED.into();
+    }
+    r
+}
+
 /// Native, modal, and not reachable from the webview (the dialog plugin has
 /// no permission in capabilities/default.json), so page script cannot answer it.
 /// True for `ok`; `cancel` (e.g. "Cancel", "Keep on origin") or closing the dialog is false.
@@ -690,9 +728,10 @@ pub(crate) fn ask_native(app: &tauri::AppHandle, title: &str, ok: &str, cancel: 
 
 /// Fetches every remote of the repo. Err only for "busy" (an operation
 /// already runs here) or a path that is not a repository; every other outcome is a
-/// GitResult so the output log can show it.
+/// GitResult so the output log can show it. `quiet`: the fetch when a repo
+/// opens (`fetch_quiet`: no dialog, no sign-in prompt).
 #[tauri::command]
-pub(crate) async fn fetch(app: tauri::AppHandle, path: String, state: State<'_, AppState>) -> Result<GitResult, String> {
+pub(crate) async fn fetch(app: tauri::AppHandle, path: String, quiet: Option<bool>, state: State<'_, AppState>) -> Result<GitResult, String> {
     // Resolved here rather than trusting the path string as given.
     let info = resolve_repo(&state, Path::new(&path))?;
     let dirs = state.dirs.lock().unwrap()[&info.path].clone(); // inserted by resolve_repo
@@ -704,11 +743,12 @@ pub(crate) async fn fetch(app: tauri::AppHandle, path: String, state: State<'_, 
         let state = app.state::<AppState>();
         let title = format!("Fetch — {}: trust this repository?", info.name);
         let ask = |text: &str| ask_native(&app, &title, "Fetch", "Cancel", text);
-        fetch_in(
-            &info.path,
-            &dirs.common_dir,
-            &FetchCtx { store: &store, store_lock: &state.trust_lock, ask: &ask, limit: LIMIT, env: &[], pid: Some(&*pid) },
-        )
+        let cx = FetchCtx { store: &store, store_lock: &state.trust_lock, ask: &ask, limit: LIMIT, env: &[], pid: Some(&*pid) };
+        if quiet == Some(true) {
+            fetch_quiet(&info.path, &dirs.common_dir, &cx)
+        } else {
+            fetch_in(&info.path, &dirs.common_dir, &cx)
+        }
     })
     .await
     .map_err(|e| e.to_string())
@@ -790,6 +830,17 @@ mod tests {
             let local = self.local();
             let common = local.join(".git");
             fetch_in(&local.to_string_lossy(), &common, &FetchCtx { store: &self.store(), store_lock: &lock, ask: &ask, limit, env: &env, pid: None })
+        }
+        /// fetch_quiet on the local clone. Its `ask` would answer yes, so a
+        /// question that slipped through would show up as a fetch.
+        fn quiet(&self, asked: &RefCell<Vec<String>>) -> GitResult {
+            let lock = Mutex::new(());
+            let ask = |t: &str| { asked.borrow_mut().push(t.to_string()); true };
+            let env = self.env();
+            let local = self.local();
+            let common = local.join(".git");
+            let cx = FetchCtx { store: &self.store(), store_lock: &lock, ask: &ask, limit: Duration::from_secs(60), env: &env, pid: None };
+            fetch_quiet(&local.to_string_lossy(), &common, &cx)
         }
         fn asks(asked: &RefCell<Vec<String>>) -> usize { asked.borrow().len() }
     }
@@ -1025,6 +1076,73 @@ exit 0
         let r = f.fetch(true, &asked);
         assert!(!r.ok && r.exit_code.is_none(), "{}", r.summary);
         assert_eq!(Fixture::asks(&asked), 0);
+    }
+
+    // The fetch when a repo opens never asks. A repo never fetched in, and
+    // config added after the approval, are skipped (nothing fetched, nothing
+    // saved); an allowed repo fetches every remote as the button does.
+    #[test]
+    fn quiet_fetch_never_asks() {
+        let f = Fixture::new("quiet");
+        let local = f.local().to_string_lossy().into_owned();
+        let lock = Mutex::new(());
+        let before = f.rev("refs/remotes/origin/main");
+        f.commit("two");
+        f.git(&f.work(), &["push", "-q", "origin", "HEAD:main"]);
+        let asked = RefCell::new(vec![]);
+
+        assert!(!fetch_allowed(&f.store(), &lock, &local), "never fetched in");
+        let r = f.quiet(&asked);
+        assert!(!r.ok && r.cancelled && r.exit_code.is_none(), "{}", r.summary);
+        assert_eq!(r.summary, QUIET_SKIPPED);
+        assert_eq!(Fixture::asks(&asked), 0, "no question");
+        assert_eq!(f.rev("refs/remotes/origin/main"), before, "nothing fetched");
+        assert!(!f.store().exists(), "nothing saved");
+
+        assert!(f.fetch(true, &asked).ok, "the Fetch button asks about the new repo");
+        assert!(fetch_allowed(&f.store(), &lock, &local));
+        let three = f.commit("three");
+        f.git(&f.work(), &["push", "-q", "origin", "HEAD:main"]);
+        let n = Fixture::asks(&asked);
+        let r = f.quiet(&asked);
+        assert!(r.ok && !r.cancelled, "{}: {}", r.summary, r.stderr);
+        assert_eq!(r.command, "git fetch --all --prune --no-prune-tags --no-auto-maintenance --no-recurse-submodules");
+        assert_eq!(r.summary, "Fetched: 1 ref updated.");
+        assert_eq!(f.rev("refs/remotes/origin/main").as_deref(), Some(three.as_str()));
+        assert_eq!(Fixture::asks(&asked), n);
+
+        f.git(&f.local(), &["config", "core.sshCommand", "ssh -o X=1"]);
+        let four = f.commit("four");
+        f.git(&f.work(), &["push", "-q", "origin", "HEAD:main"]);
+        let r = f.quiet(&asked);
+        assert!(!r.ok && r.cancelled && r.summary == QUIET_SKIPPED, "{}", r.summary);
+        assert_eq!(Fixture::asks(&asked), n, "still no question");
+        assert_eq!(f.rev("refs/remotes/origin/main").as_deref(), Some(three.as_str()), "nothing fetched");
+        assert!(fetch_allowed(&f.store(), &lock, &local), "fetching stays allowed");
+        assert!(f.fetch(true, &asked).ok, "the button asks about the new key");
+        assert_eq!(Fixture::asks(&asked), n + 1);
+        assert_eq!(f.rev("refs/remotes/origin/main").as_deref(), Some(four.as_str()));
+    }
+
+    // Git Credential Manager may not prompt during the fetch on open: its
+    // GCM_INTERACTIVE reaches the programs git starts (here the ssh command),
+    // and only that fetch sets it.
+    #[test]
+    fn quiet_fetch_turns_off_sign_in_prompts() {
+        let f = Fixture::new("quietenv");
+        let marker = f.dir.join("marker").to_string_lossy().replace('\\', "/");
+        f.git(&f.local(), &["remote", "set-url", "origin", "ssh://git@example.invalid/x.git"]);
+        f.git(&f.local(), &["config", "core.sshCommand", &format!("printf '%s' \"$GCM_INTERACTIVE\" > '{marker}'; false")]);
+        let asked = RefCell::new(vec![]);
+        let r = f.fetch(true, &asked);   // approves the repo and its ssh command
+        assert!(!r.ok && !r.cancelled && Fixture::asks(&asked) == 1, "{}", r.summary);
+        if std::env::var_os("GCM_INTERACTIVE").is_none() {
+            assert_eq!(std::fs::read_to_string(&marker).unwrap(), "", "the Fetch button leaves GCM as configured");
+        }
+        let r = f.quiet(&asked);
+        assert!(!r.ok && !r.cancelled && !r.timed_out, "{}", r.summary);
+        assert_eq!(Fixture::asks(&asked), 1);
+        assert_eq!(std::fs::read_to_string(&marker).unwrap(), "never");
     }
 
     // The limit kills the whole tree: the ssh command runs in a grandchild of

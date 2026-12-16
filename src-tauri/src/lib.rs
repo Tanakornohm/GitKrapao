@@ -68,6 +68,10 @@ struct StreamInfo {
     /// Taken before the log and the ref listing start.
     fingerprint: String,
     refs: Refs,
+    /// The user has allowed fetching in this repo (fetched in it once, or
+    /// picked it in the folder dialog), so the UI may fetch once, quietly,
+    /// when the repo opens (`fetch` with `quiet`).
+    fetch_on_open: bool,
 }
 
 #[derive(Serialize)]
@@ -591,7 +595,7 @@ fn rev_args(hidden: &[String], solo: &[String]) -> Result<Vec<String>, String> {
 /// Starts reading the whole history in the background and returns at once.
 /// Pages are then fetched with `history_page` using the returned `gen`.
 #[tauri::command]
-async fn start_history(path: String, hidden: Vec<String>, solo: Vec<String>, state: State<'_, AppState>) -> Result<StreamInfo, String> {
+async fn start_history(app: tauri::AppHandle, path: String, hidden: Vec<String>, solo: Vec<String>, state: State<'_, AppState>) -> Result<StreamInfo, String> {
     let revs = rev_args(&hidden, &solo)?;
     let dirs = dirs_for(&state, &path)?;
     if fetch::is_busy(&state, &dirs) {
@@ -642,8 +646,9 @@ async fn start_history(path: String, hidden: Vec<String>, solo: Vec<String>, sta
         .filter(|l| !l.is_empty())
         .collect();
     let refs = refs.await.map_err(|e| e.to_string())??;
+    let fetch_on_open = fetch::trust_file(&app).is_ok_and(|f| fetch::fetch_allowed(&f, &state.trust_lock, &path));
 
-    Ok(StreamInfo { gen, remotes, fingerprint, refs })
+    Ok(StreamInfo { gen, remotes, fingerprint, refs, fetch_on_open })
 }
 
 /// The UI left the repo (another tab, a New tab, the last tab closed, a load
